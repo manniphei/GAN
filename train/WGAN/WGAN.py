@@ -15,16 +15,16 @@ from utils import fake_generate, set_seed
 random_speed = 456
 set_seed(random_speed)
 learning_rate = 0.0001
-batch_size = 512
-num_epochs = 80
-num_workers = 6
+batch_size = 256
+num_epochs = 100
+num_workers = 8
 device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
 
 scale = 0.1
 gp_lambda = 10
 l1_lambda = 30
-discriminator_updates = 1
-generator_updates = 2
+discriminator_updates = 5
+generator_updates = 1
 eval_interval = 5
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -203,3 +203,10 @@ def train(mask_fn):
                 "SSIM": ssim,
             },
         )
+
+if __name__ == "__main__":
+    # 训练不同mask类型的模型
+    mask_functions = [dp.random_mask, dp.matrix_mask]
+    for mask_fn in mask_functions:
+        print(f"Start training with mask: {mask_fn.__name__}")
+        train(mask_fn)
