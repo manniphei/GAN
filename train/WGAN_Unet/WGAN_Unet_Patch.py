@@ -25,8 +25,6 @@ gp_lambda = 10
 discriminator_updates = 1
 generator_updates = 1
 eval_interval = 5
-eval_max_batches = 8
-print_interval = 10
 device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -55,18 +53,12 @@ def train(mask_fn):
             "generator_updates": generator_updates,
             "discriminator_updates": discriminator_updates,
             "eval_interval": eval_interval,
-            "eval_max_batches": eval_max_batches,
-            "print_interval": print_interval,
         },
         csv_fields,
     )
 
     # 数据加载
     train_loader, valid_loader, test_loader = dp.dataprocess(batch_size, num_workers, mask_fn, scale)
-    print(
-        f"[{mask_name}] device={device}, train_batches={len(train_loader)}, "
-        f"test_batches={len(test_loader)}, batch_size={batch_size}"
-    )
 
     # 初始化判别器（PatchGAN）和生成器（U-Net）
     D = Discriminator()
@@ -97,9 +89,9 @@ def train(mask_fn):
 
         for i, (masked_image, mask, real_image) in enumerate(train_loader):
             # 数据搬到设备
-            masked_image = masked_image.to(device, non_blocking=True)
-            mask = mask.to(device, non_blocking=True)
-            real_image = real_image.to(device, non_blocking=True)
+            masked_image = masked_image.to(device)
+            mask = mask.to(device)
+            real_image = real_image.to(device)
 
             # 条件输入（图像 + mask）
             real_input = torch.cat([real_image, mask], dim=1)
@@ -127,7 +119,7 @@ def train(mask_fn):
                 d_loss_epoch += d_loss.item()
                 d_step += 1
 
-                optimizer_D.zero_grad(set_to_none=True)
+                optimizer_D.zero_grad()
                 d_loss.backward()
                 optimizer_D.step()
 
@@ -159,17 +151,9 @@ def train(mask_fn):
                 g_loss_epoch += g_loss.item()
                 g_step += 1
 
-                optimizer_G.zero_grad(set_to_none=True)
+                optimizer_G.zero_grad()
                 g_loss.backward()
                 optimizer_G.step()
-
-            if (i + 1) % print_interval == 0 or (i + 1) == len(train_loader):
-                print(
-                    f"[{mask_name}] Epoch {epoch + 1}/{num_epochs} "
-                    f"Batch {i + 1}/{len(train_loader)} | "
-                    f"D: {d_loss_epoch / max(d_step, 1):.4f} | "
-                    f"G: {g_loss_epoch / max(g_step, 1):.4f}"
-                )
 
         # 计算epoch平均loss
         d_loss_epoch /= d_step
@@ -177,7 +161,6 @@ def train(mask_fn):
 
         # 记录训练日志
         log_epoch(logger, epoch, num_epochs, {"D": d_loss_epoch, "G": g_loss_epoch})
-        print(f"[{mask_name}] Epoch {epoch + 1}/{num_epochs} done | D: {d_loss_epoch:.4f} | G: {g_loss_epoch:.4f}")
 
         # ===================== 验证与保存 =====================
         if (epoch + 1) % eval_interval == 0:
@@ -193,7 +176,7 @@ def train(mask_fn):
             )
 
             # 计算指标（FID + SSIM）
-            fid, ssim = fid_ssim_evaluate(G, device, test_loader, max_batches=eval_max_batches)
+            fid, ssim = fid_ssim_evaluate(G, device, test_loader)
             log_eval(logger, epoch, fid, ssim)
 
             # 保存最优模型

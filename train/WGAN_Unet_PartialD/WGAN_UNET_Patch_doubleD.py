@@ -15,8 +15,8 @@ from utils import crop_patch, fake_generate, get_bbox, set_seed
 random_speed = 456
 set_seed(random_speed)
 learning_rate = 0.0001
-batch_size = 256
-num_epochs = 101
+batch_size = 128
+num_epochs = 100
 num_workers = 8
 device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
 
