@@ -31,11 +31,16 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 def train(mask_fn):
+    # mask函数名称（用于区分实验）
     mask_name = mask_fn.__name__
+
+    # CSV记录字段（注意这里有两个判别器）
     csv_fields = ["epoch", "D_global_loss", "D_local_loss", "G_loss", "FID", "SSIM"]
+
+    # 初始化日志系统、保存路径等
     logger, csv_path, save_dir = setup_training_run(
         BASE_DIR,
-        "WGAN_UNET_Patch_doubleD",
+        "WGAN_UNET_Patch_doubleD",  # 双判别器实验
         mask_name,
         {
             "learning_rate": learning_rate,
@@ -43,36 +48,47 @@ def train(mask_fn):
             "num_epochs": num_epochs,
             "num_workers": num_workers,
             "scale": scale,
-            "gp_lambda": gp_lambda,
-            "l1_lambda": l1_lambda,
-            "fm_lambda": fm_lambda,
+            "gp_lambda": gp_lambda,      # 梯度惩罚
+            "l1_lambda": l1_lambda,      # 像素级约束
+            "fm_lambda": fm_lambda,      # 特征匹配
             "generator_updates": generator_updates,
             "discriminator_updates": discriminator_updates,
             "eval_interval": eval_interval,
         },
         csv_fields,
     )
+
+    # 数据加载
     train_loader, valid_loader, test_loader = dp.dataprocess(batch_size, num_workers, mask_fn, scale)
 
-    D_global = Discriminator()
-    D_local = Discriminator()
+    # 初始化：全局判别器 + 局部判别器 + 生成器
+    D_global = Discriminator()   # 看整张图
+    D_local = Discriminator()    # 只看mask区域
     G = Generator()
+
     D_global.to(device)
     D_local.to(device)
     G.to(device)
+
+    # 三个优化器（两个D，一个G）
     optimizer_D_global = torch.optim.Adam(D_global.parameters(), lr=learning_rate, betas=(0.5, 0.999))
     optimizer_D_local = torch.optim.Adam(D_local.parameters(), lr=learning_rate, betas=(0.5, 0.999))
     optimizer_G = torch.optim.Adam(G.parameters(), lr=learning_rate, betas=(0.5, 0.999))
 
     best_fid = float("inf")
+
+    # ===================== 训练循环 =====================
     for epoch in range(num_epochs):
         fid = None
         ssim = None
+
+        # 统计loss
         d_global_loss_epoch = 0
         d_local_loss_epoch = 0
         g_loss_epoch = 0
         d_step = 0
         g_step = 0
+
         G.train()
         D_global.train()
         D_local.train()
@@ -82,69 +98,111 @@ def train(mask_fn):
             mask = mask.to(device)
             real_image = real_image.to(device)
 
+            # ===================== 构造全局 & 局部输入 =====================
+            # 全局输入（整图）
             real_input_g = torch.cat([real_image, mask], dim=1)
+
+            # 从mask中提取局部区域（bbox）
             bboxes = get_bbox(mask)
+
+            # 裁剪局部patch
             mask_patches = crop_patch(mask, bboxes)
             real_patches = crop_patch(real_image, bboxes)
+
+            # 局部输入（patch + mask）
             real_input_l = torch.cat([real_patches, mask_patches], dim=1)
 
+            # ===================== 训练判别器 =====================
             for _ in range(discriminator_updates):
+                # 生成假图（不更新G）
                 fake_image = fake_generate(G, masked_image, mask, detach=True)
+
+                # 全局输入
                 fake_input_g = torch.cat([fake_image, mask], dim=1)
+
+                # 局部patch
                 fake_patches = crop_patch(fake_image, bboxes)
                 fake_input_l = torch.cat([fake_patches, mask_patches], dim=1)
 
+                # ---------- 全局判别器 ----------
                 valid_real_g = D_global(real_input_g)
                 d_loss_real_g = -torch.mean(valid_real_g)
+
                 valid_fake_g = D_global(fake_input_g.detach())
                 d_loss_fake_g = torch.mean(valid_fake_g)
+
+                # 梯度惩罚
                 gp_g = loss.gradient_penalty(D_global, real_input_g, fake_input_g.detach())
+
                 d_loss_g = d_loss_real_g + d_loss_fake_g + gp_lambda * gp_g
 
                 optimizer_D_global.zero_grad()
                 d_loss_g.backward()
                 optimizer_D_global.step()
 
+                # ---------- 局部判别器 ----------
                 valid_real_l = D_local(real_input_l)
                 d_loss_real_l = -torch.mean(valid_real_l)
+
                 valid_fake_l = D_local(fake_input_l.detach())
                 d_loss_fake_l = torch.mean(valid_fake_l)
+
                 gp_l = loss.gradient_penalty(D_local, real_input_l, fake_input_l.detach())
+
                 d_loss_l = d_loss_real_l + d_loss_fake_l + gp_lambda * gp_l
 
                 optimizer_D_local.zero_grad()
                 d_loss_l.backward()
                 optimizer_D_local.step()
 
+                # 累加loss
                 d_global_loss_epoch += d_loss_g.item()
                 d_local_loss_epoch += d_loss_l.item()
                 d_step += 1
 
+            # ===================== 训练生成器 =====================
             for _ in range(generator_updates):
                 fake_image = fake_generate(G, masked_image, mask, detach=False)
+
+                # 全局
                 fake_input_g = torch.cat([fake_image, mask], dim=1)
+
+                # 局部
                 fake_patches = crop_patch(fake_image, bboxes)
                 fake_input_l = torch.cat([fake_patches, mask_patches], dim=1)
 
+                # ---------- 全局对抗 + FM ----------
                 validity_fake_g, fake_features_g = D_global(fake_input_g, return_features=True)
+
                 with torch.no_grad():
                     _, real_features_g = D_global(real_input_g, return_features=True)
+
                 g_loss_adv_g = -torch.mean(validity_fake_g)
                 fm_loss_g = loss.criterion_feature_matching(real_features_g, fake_features_g)
 
+                # ---------- 局部对抗 + FM ----------
                 validity_fake_l, fake_features_l = D_local(fake_input_l, return_features=True)
+
                 with torch.no_grad():
                     _, real_features_l = D_local(real_input_l, return_features=True)
+
                 g_loss_adv_l = -torch.mean(validity_fake_l)
                 fm_loss_l = loss.criterion_feature_matching(real_features_l, fake_features_l)
 
+                # ---------- L1损失（全局 + 局部） ----------
                 l1_loss_g = loss.l1_loss(fake_image, real_image, mask)
                 l1_loss_l = loss.l1_loss(fake_patches, real_patches, mask_patches)
+
+                # ---------- 总损失 ----------
+                # = 全局对抗 + 局部对抗
+                # + L1约束（全局+局部）
+                # + 特征匹配（全局+局部）
                 g_loss = (
                     (g_loss_adv_g + g_loss_adv_l)
                     + (l1_loss_g + l1_loss_l) * l1_lambda
                     + (fm_loss_g + fm_loss_l) * fm_lambda
                 )
+
                 g_loss_epoch += g_loss.item()
                 g_step += 1
 
@@ -152,22 +210,30 @@ def train(mask_fn):
                 g_loss.backward()
                 optimizer_G.step()
 
+        # ===================== 统计与日志 =====================
         d_global_loss_epoch /= d_step
         d_local_loss_epoch /= d_step
         g_loss_epoch /= g_step
+
         log_epoch(
             logger,
             epoch,
             num_epochs,
             {"D_global": d_global_loss_epoch, "D_local": d_local_loss_epoch, "G": g_loss_epoch},
         )
+
         print(
-            f"Epoch [{epoch + 1}/{num_epochs}], d_loss_g: {d_global_loss_epoch:.4f}, "
-            f"d_loss_l: {d_local_loss_epoch:.4f}, g_loss: {g_loss_epoch:.4f}"
+            f"Epoch [{epoch + 1}/{num_epochs}], "
+            f"d_loss_g: {d_global_loss_epoch:.4f}, "
+            f"d_loss_l: {d_local_loss_epoch:.4f}, "
+            f"g_loss: {g_loss_epoch:.4f}"
         )
 
+        # ===================== 验证与保存 =====================
         if epoch % eval_interval == 0:
             G.eval()
+
+            # 保存当前模型
             save_checkpoint(
                 os.path.join(save_dir, f"model_epoch_{epoch}.pth"),
                 G,
@@ -179,11 +245,15 @@ def train(mask_fn):
                 },
                 epoch,
             )
+
+            # 评估指标
             fid, ssim = fid_ssim_evaluate(G, device, test_loader)
             log_eval(logger, epoch, fid, ssim)
 
+            # 保存最佳模型
             if fid < best_fid:
                 best_fid = fid
+
                 save_checkpoint(
                     os.path.join(save_dir, "best_model.pth"),
                     G,
@@ -195,10 +265,14 @@ def train(mask_fn):
                     },
                     epoch,
                 )
+
+                # 保存生成图像
                 image_dir = os.path.join(save_dir, f"epoch_{epoch}")
                 generate_and_save_images(G, device, test_loader, save_dir=image_dir)
+
                 logger.info("Model saved at epoch %s with FID: %.4f", epoch, fid)
 
+        # ===================== 写入CSV =====================
         append_csv_row(
             csv_path,
             csv_fields,
