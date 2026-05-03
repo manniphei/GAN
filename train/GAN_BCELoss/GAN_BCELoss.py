@@ -1,5 +1,4 @@
 import os
-
 import torch
 import torch.nn as nn
 
@@ -57,7 +56,7 @@ def train(mask_fn):
     train_loader, valid_loader, test_loader = dp.dataprocess(batch_size, num_workers, mask_fn, scale)
 
     # 判别器使用二分类损失（真假分类）
-    loss_function = nn.BCELoss()
+    criterion = nn.BCEWithLogitsLoss()
 
     # 初始化判别器和生成器
     D = Discriminator()
@@ -110,11 +109,11 @@ def train(mask_fn):
 
                 # 判别真实图像
                 outputs = D(real_input)
-                d_loss_real = loss_function(outputs, real_labels)
+                d_loss_real = criterion(outputs, real_labels)
 
                 # 判别生成图像
                 outputs = D(fake_input.detach())
-                d_loss_fake = loss_function(outputs, fake_labels)
+                d_loss_fake = criterion(outputs, fake_labels)
 
                 # 判别器总损失
                 d_loss = d_loss_real + d_loss_fake
@@ -138,7 +137,7 @@ def train(mask_fn):
                 # L1重建损失（只在mask区域计算）
                 l1_loss = torch.mean(torch.abs((1 - mask) * (fake_images - real_image)))
                 # 1. 对抗损失（希望骗过判别器）
-                g_adv_loss = loss_function(outputs, real_labels)
+                g_adv_loss = criterion(outputs, real_labels)
                 # 生成器损失：对抗损失 + L1重建损失（加权）
                 g_loss = g_adv_loss + l1_loss * l1_lambda
 
@@ -158,7 +157,7 @@ def train(mask_fn):
         print(f"Epoch [{epoch + 1}/{num_epochs}], d_loss: {d_loss_epoch:.4f}, g_loss: {g_loss_epoch:.4f}")
 
         # ===================== 验证与保存 =====================
-        if epoch % eval_interval == 0:
+        if (epoch + 1) % eval_interval == 0:
             G.eval()
 
             # 保存当前checkpoint
@@ -207,7 +206,7 @@ def train(mask_fn):
 
 if __name__ == "__main__":
     # 训练不同mask类型的模型
-    mask_functions = [dp.random_mask, dp.matrix_mask]
+    mask_functions = [dp.matrix_mask, dp.random_mask]
     for mask_fn in mask_functions:
         print(f"Start training with mask: {mask_fn.__name__}")
         train(mask_fn)

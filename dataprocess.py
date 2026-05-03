@@ -11,7 +11,6 @@ from torchvision import datasets
 from torchvision import transforms
 import random
 import numpy as np
-import cv2
 
 def matrix_mask(img):
     """
@@ -30,37 +29,67 @@ def matrix_mask(img):
 
 def random_mask(img, max_strokes=5):
     """
-    随机笔刷遮挡（不规则形状）
+    不规则 brush mask（纯 numpy 实现）
+    img: (C, H, W)
     """
     _, h, w = img.shape
     mask = np.ones((h, w), np.float32)
 
     for _ in range(random.randint(1, max_strokes)):
-        # 随机起点
+
         x = random.randint(0, w - 1)
         y = random.randint(0, h - 1)
 
-        # 随机画几段折线
         for _ in range(random.randint(1, 5)):
+
             angle = random.uniform(0, 2 * np.pi)
             length = random.randint(10, 50)
-            brush_width = random.randint(10, 30)
+            width = random.randint(5, 20)
 
             x_end = int(x + length * np.cos(angle))
             y_end = int(y + length * np.sin(angle))
 
-            # 防止越界
             x_end = np.clip(x_end, 0, w - 1)
             y_end = np.clip(y_end, 0, h - 1)
 
-            # 画线（mask变0）
-            cv2.line(mask, (x, y), (x_end, y_end), 0, brush_width)
+            mask = draw_line(mask, x, y, x_end, y_end, width)
 
             x, y = x_end, y_end
 
     mask = torch.from_numpy(mask).unsqueeze(0)  # (1, H, W)
+
     return img * mask, mask
 
+def draw_line(mask, x0, y0, x1, y1, width=3):
+    """
+    在mask上画一条“粗线”，用圆形膨胀模拟线宽
+    mask: (H, W)
+    """
+
+    h, w = mask.shape
+
+    # 线性采样点数
+    num = max(abs(x1 - x0), abs(y1 - y0)) * 2
+    num = int(max(num, 1))
+
+    xs = np.linspace(x0, x1, num)
+    ys = np.linspace(y0, y1, num)
+
+    radius = width // 2
+
+    for x, y in zip(xs, ys):
+        x = int(x)
+        y = int(y)
+
+        # 在局部画一个“圆盘”模拟 brush width
+        for i in range(-radius, radius + 1):
+            for j in range(-radius, radius + 1):
+                xi = x + i
+                yj = y + j
+                if 0 <= xi < w and 0 <= yj < h:
+                    mask[yj, xi] = 0
+
+    return mask
 
 def dataprocess(batch_size, num_workers, mask_fn, scale=1.0):
     # 数据预处理：
@@ -89,9 +118,10 @@ def dataprocess(batch_size, num_workers, mask_fn, scale=1.0):
             masked_img, mask = mask_fn(img)
             return masked_img, mask, img
 
-    train_dataset = MaskedCelebA(root='data', split='train', transform=transform)
-    test_dataset = MaskedCelebA(root='data', split='test', transform=transform)
-    val_dataset = MaskedCelebA(root='data', split='valid', transform=transform)
+    root = '/home/featurize/data'
+    train_dataset = MaskedCelebA(root=root, split='train', transform=transform)
+    test_dataset = MaskedCelebA(root=root, split='test', transform=transform)
+    val_dataset = MaskedCelebA(root=root, split='valid', transform=transform)
 
     m = len(train_dataset)
     train_dataset, _ = random_split(train_dataset, [int(scale*m), m - int(scale*m)])

@@ -23,7 +23,7 @@ device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cp
 scale = 0.1
 gp_lambda = 10
 l1_lambda = 30
-discriminator_updates = 5
+discriminator_updates = 1
 generator_updates = 1
 eval_interval = 5
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -157,7 +157,7 @@ def train(mask_fn):
         print(f"Epoch [{epoch + 1}/{num_epochs}], d_loss: {d_loss_epoch:.4f}, g_loss: {g_loss_epoch:.4f}")
 
         # ===================== 验证与模型保存 =====================
-        if epoch % eval_interval == 0:
+        if (epoch + 1) % eval_interval == 0:
             G.eval()
 
             # 保存当前模型
@@ -206,7 +206,7 @@ def train(mask_fn):
 
 if __name__ == "__main__":
     # 训练不同mask类型的模型
-    mask_functions = [dp.random_mask, dp.matrix_mask]
+    mask_functions = [dp.matrix_mask, dp.random_mask]
     for mask_fn in mask_functions:
         print(f"Start training with mask: {mask_fn.__name__}")
         train(mask_fn)
