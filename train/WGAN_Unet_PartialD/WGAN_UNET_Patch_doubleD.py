@@ -5,7 +5,7 @@ import torch
 import dataprocess as dp
 import loss
 from model.discriminator_patch import Discriminator
-from model.generator_base import Generator
+from model.generator_UNet import Generator
 from result_generate.FID_SSID import fid_ssim_evaluate
 from result_generate.img_representation import generate_and_save_images
 from train.training_recorder import append_csv_row, log_epoch, log_eval, save_checkpoint, setup_training_run
@@ -25,7 +25,7 @@ gp_lambda = 10
 l1_lambda = 10
 fm_lambda = 5
 discriminator_updates = 1
-generator_updates = 2
+generator_updates = 1
 eval_interval = 5
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
