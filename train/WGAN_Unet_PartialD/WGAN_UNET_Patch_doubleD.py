@@ -191,16 +191,16 @@ def train(mask_fn):
 
                 # ---------- L1损失（全局 + 局部） ----------
                 l1_loss_g = loss.l1_loss(fake_image, real_image, mask)
-                l1_loss_l = loss.l1_loss(fake_patches, real_patches, mask_patches)
+                # l1_loss_l = loss.l1_loss(fake_patches, real_patches, mask_patches)
 
                 # ---------- 总损失 ----------
                 # = 全局对抗 + 局部对抗
                 # + L1约束（全局+局部）
                 # + 特征匹配（全局+局部）
                 g_loss = (
-                    (g_loss_adv_g + g_loss_adv_l)
-                    + (l1_loss_g + l1_loss_l) * l1_lambda
-                    + (fm_loss_g + fm_loss_l) * fm_lambda
+                    (g_loss_adv_g + 0.5 * g_loss_adv_l)
+                    + l1_loss_g * l1_lambda
+                    + (fm_loss_g + 0.1 * fm_loss_l) * fm_lambda
                 )
 
                 g_loss_epoch += g_loss.item()
