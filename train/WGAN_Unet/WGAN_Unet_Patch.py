@@ -161,6 +161,7 @@ def train(mask_fn):
 
         # 记录训练日志
         log_epoch(logger, epoch, num_epochs, {"D": d_loss_epoch, "G": g_loss_epoch})
+        print(f"Epoch [{epoch + 1}/{num_epochs}] | D_loss: {d_loss_epoch:.4f} | G_loss: {g_loss_epoch:.4f}")
 
         # ===================== 验证与保存 =====================
         if (epoch + 1) % eval_interval == 0:
