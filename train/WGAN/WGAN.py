@@ -5,7 +5,7 @@ import torch
 import dataprocess as dp
 import loss
 from model.discriminator_base import Discriminator
-from model.generator_base import Generator
+from model.generator_deeper import Generator
 from result_generate.FID_SSID import fid_ssim_evaluate
 from result_generate.img_representation import generate_and_save_images
 from train.training_recorder import append_csv_row, log_epoch, log_eval, save_checkpoint, setup_training_run
